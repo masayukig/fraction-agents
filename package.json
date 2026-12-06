@@ -23,7 +23,7 @@
     "@types/express": "5.0.6",
     "@types/node": "24.19.4",
     "@types/sanitize-html": "2.16.2",
-    "mermaid": "12.3.0",
+    "mermaid": "12.4.1",
     "typebox": "1.4.7",
     "typescript": "7.0.2"
   }
