@@ -4,11 +4,12 @@ import { basename, join } from "node:path";
 
 import type { ArtifactRecord, ArtifactRegistry } from "./store.ts";
 
-/** The environment variable that tells pi (and the extensions in it) where to hand images over to the host. */
+/** The environment variable that tells pi (and the extensions in it) where to hand files over to the host. */
 export const ARTIFACT_OUTBOX_ENV = "FRACTION_AGENTS_ARTIFACT_OUTBOX";
 
-/** The limits of the images one task returns (ADR 0012). */
+/** The limits of the files one task returns (ADR 0012, ADR 0033 for PDFs). The count covers images and PDFs together. */
 export const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
+export const MAX_PDF_BYTES = 20 * 1024 * 1024;
 export const MAX_IMAGES_PER_TASK = 8;
 
 /** The shape of the IDs the host numbers artifacts with. Only such names are ever used as file names. */
@@ -19,7 +20,12 @@ const CONTEXT_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12
 const OUTBOX_FILE = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 const NAME_LIMIT = 100;
 const DESCRIPTION_LIMIT = 500;
-const EXTENSIONS: Record<string, string> = { "image/png": "png", "image/jpeg": "jpg", "image/webp": "webp" };
+const EXTENSIONS: Record<string, string> = {
+  "image/png": "png",
+  "image/jpeg": "jpg",
+  "image/webp": "webp",
+  "application/pdf": "pdf",
+};
 
 /** The media type of a PNG, JPEG or WebP image, judged by its first bytes. `undefined` for anything else. */
 export function imageMediaType(bytes: Buffer): string | undefined {
@@ -31,7 +37,13 @@ export function imageMediaType(bytes: Buffer): string | undefined {
   return undefined;
 }
 
-/** An image a completed task returns: stored under its ID, with what the agent said about it. */
+/** The media type of a file a task may return: a PNG, JPEG or WebP image, or a PDF (ADR 0033), judged by its first bytes. */
+export function artifactMediaType(bytes: Buffer): string | undefined {
+  if (bytes.subarray(0, 5).toString("latin1") === "%PDF-") return "application/pdf";
+  return imageMediaType(bytes);
+}
+
+/** An image (or PDF) a completed task returns: stored under its ID, with what the agent said about it. */
 export interface ReturnedImage {
   id: string;
   mediaType: string;
@@ -48,8 +60,8 @@ export interface ArtifactsOptions {
 }
 
 /**
- * The images tasks return (ADR 0012). While a task runs, pi hands images over by putting them in its context's
- * outbox, each as the image file and a `<stem>.json` manifest (`file`, `name`, `description`). When the task
+ * The images (and PDFs, ADR 0033) tasks return (ADR 0012). While a task runs, pi hands images over by putting them
+ * in its context's outbox, each as the image file and a `<stem>.json` manifest (`file`, `name`, `description`). When the task
  * completes, the host checks them, stores them under new IDs and serves them to the caller until they expire.
  * When it does not complete, they are dropped.
  */
@@ -70,7 +82,7 @@ export class Artifacts {
 
   /**
    * Stores the images in the context's outbox as the task's artifacts, in the order they were handed over, and
-   * empties the outbox. Files that are not PNG, JPEG or WebP, are over the size limit or come after the eighth
+   * empties the outbox. Files that are not PNG, JPEG, WebP or PDF, are over the size limit or come after the eighth
    * image are left out. A failure to store them costs the images, not the task: what was stored is returned.
    */
   collect(contextId: string, owner: string, taskId: string): ReturnedImage[] {
@@ -101,7 +113,8 @@ export class Artifacts {
           createdAt: this.#options.now(),
         });
         writeFileSync(join(this.#filesDir, id), bytes, { mode: 0o600 });
-        images.push({ id, ...about, name: about.name || `image-${images.length + 1}.${EXTENSIONS[about.mediaType]}` });
+        const stem = about.mediaType === "application/pdf" ? "document" : "image";
+        images.push({ id, ...about, name: about.name || `${stem}-${images.length + 1}.${EXTENSIONS[about.mediaType]}` });
       }
     } catch (error) {
       console.error(`task ${taskId}: storing the images failed: ${error instanceof Error ? error.message : String(error)}`);
@@ -163,11 +176,12 @@ export class Artifacts {
     } catch {
       return "the file is missing";
     }
-    if (size > MAX_IMAGE_BYTES) return `over ${MAX_IMAGE_BYTES} bytes`;
+    if (size > MAX_PDF_BYTES) return `over ${MAX_PDF_BYTES} bytes`;
     const bytes = readFileSync(path);
-    if (bytes.length > MAX_IMAGE_BYTES) return `over ${MAX_IMAGE_BYTES} bytes`;
-    const mediaType = imageMediaType(bytes);
-    if (!mediaType) return "not a PNG, JPEG or WebP image";
+    const mediaType = artifactMediaType(bytes);
+    if (!mediaType) return "not a PNG, JPEG or WebP image or a PDF";
+    const limit = mediaType === "application/pdf" ? MAX_PDF_BYTES : MAX_IMAGE_BYTES;
+    if (bytes.length > limit) return `over ${limit} bytes`;
     return {
       mediaType,
       name: typeof name === "string" ? basename(name.trim()).slice(0, NAME_LIMIT) : "",

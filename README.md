@@ -39,6 +39,7 @@ Kubernetes クラスタで飼う、特化した AI エージェントの置き�
 - [0030. 呼び出し元は gated 経由でも呼べるようにし、A2A の口でも gated のアサーションを確かめる](docs/adr/0030-callers-through-gated-assertions.md)
 - [0031. 依存の更新は、コードオーナーの承認で GitHub がマージする](docs/adr/0031-merge-dependency-updates-on-code-owner-approval.md)
 - [0032. 係は Task の状態の変化を A2A の push で送り、送り先は設定で許した URL に限る](docs/adr/0032-push-task-updates-to-allowed-urls.md)
+- [0033. 成果物として PDF も返す](docs/adr/0033-return-pdfs-as-artifacts.md)
 
 ## 汎用ホスト
 
@@ -70,7 +71,7 @@ Kubernetes クラスタで飼う、特化した AI エージェントの置き�
 - 1 つの Task は、pi への 1 回の prompt である。
   - 最後の assistant の文を、`response` という名前の artifact として返す。
     エージェントが `submit_reply` で返事を出したときは、その返事を Markdown にした文を返し、拡張を有効にした呼び出し元には DataPart も付ける（下の「構造のある返事」）。
-  - エージェントが画像を添えたときは、その後に画像ごとの artifact を足す（下の「画像の成果物」）。
+  - エージェントが画像や PDF を添えたときは、その後にファイルごとの artifact を足す（下の「画像の成果物」）。
   - モデルの呼び出しが失敗したら `FAILED`、pi が途中で終了したら `FAILED`、CancelTask で止めたら `CANCELED` になる。
   - 続きの依頼は、同じ contextId で新しいメッセージを送る。
   - pi の中の拡張が呼び出し元に質問したとき（下の「聞き返し」）だけ、Task は `INPUT_REQUIRED` で止まる。
@@ -104,7 +105,7 @@ Kubernetes クラスタで飼う、特化した AI エージェントの置き�
 | `piCommand` | | `["pi"]` | pi を起動するコマンド。後ろに `--mode rpc --session <file>` を足して起動する |
 | `passEnv` | | `[]` | 既定の最小限に加えて pi に渡す環境変数の名前。名前だけを書き、値はホストの環境から取る |
 | `inputTimeoutSeconds` | | `86400`（1 日） | 質問への答えを待つ秒数。過ぎたら質問を取り下げ、Task を `FAILED` にする |
-| `artifactRetentionSeconds` | | `604800`（7 日） | 画像の成果物を返し続ける秒数。作ってから数え、過ぎたら 404 にして消す |
+| `artifactRetentionSeconds` | | `604800`（7 日） | 画像・PDF の成果物を返し続ける秒数。作ってから数え、過ぎたら 404 にして消す |
 | `contextWorkspace` | | なし | context ごとの作業ディレクトリを用意するコマンド。`prepare`（必須）と `remove` の 2 つで、どちらもコマンドの配列 |
 | `taskTimeLimitSeconds` | | なし（上限なし） | 1 回の依頼が働いてよい秒数。順番待ちと答え待ちの時間は数えない（下の「時間の上限」） |
 | `taskTimeLimitGraceSeconds` | | `300`（5 分） | 時間の上限を告げてから、prompt を止めるまでの猶予の秒数 |
@@ -206,13 +207,14 @@ a2a send -a https://agents.example.test/wiki-keeper/ --task-id <task-id> "index 
 
 ### 画像の成果物
 
-エージェントは、Task の返事に画像（スクリーンショットなど）を添えられる（ADR 0012）。
+エージェントは、Task の返事に画像（スクリーンショットなど）や PDF を添えられる（ADR 0012、PDF は ADR 0033）。
 
 - Pi の中では、Pi パッケージのツール `attach_image` に画像のファイルと説明の 1 行を渡して添える（下の「Pi パッケージ」）。
 - Task が完了すると、`response` の artifact の後に、画像ごとに artifact を 1 つ足す。
   - parts は URL の part 1 つで、`url` が取得先、`mediaType` が形式、`filename` が表示用の名前。artifact の `description` が説明。
   - 取得先は `publicUrl` と同じ origin の `/artifacts/<ID>`。ID はホストが乱数で振る。
-- 形式は PNG・JPEG・WebP だけで、ファイルの中身で判定する。1 枚は 10 MiB まで、1 つの Task で 8 枚まで。超えたもの、形式の違うものは返さない。
+- 形式は PNG・JPEG・WebP・PDF だけで、ファイルの中身で判定する。画像は 1 枚 10 MiB まで、PDF は 1 つ 20 MiB まで、1 つの Task で合わせて 8 つまで。超えたもの、形式の違うものは返さない。
+  PDF の artifact は `mediaType` が `application/pdf` になるほかは画像と同じである。
 - `FAILED` と `CANCELED` で終わった Task の画像は返さずに捨てる。
 - `GET /artifacts/<ID>` は、A2A の呼び出しと同じ token を要る。token が無い・違うときは 401、許していない ServiceAccount は 403。
   画像を返すのは、その Task を送った呼び出し元にだけで、他の呼び出し元・知らない ID・期限を過ぎた ID には 404 を返す。
@@ -596,7 +598,7 @@ image の `/opt/fraction-agents/pi-package` に入り、エージェントは se
 | `github-gate` | GitHub への書き込みの門番（ADR 0009）。agentDir に `github-gate.json` があるときだけ働く |
 | `github-writer` | 鍵を持つ sidecar（github-writer）を通して GitHub に書くツール `github_push`・`github_pull_request`・`github_sync`（ADR 0027）と、PR の状態を見る `github_pull_request_status`（ADR 0028）。agentDir に `github-writer.json` があり、`github-gate.json` が無いときだけ働く |
 | `ask-caller` | 呼び出し元に質問するツール `ask_caller`。汎用ホストの「聞き返し」で `INPUT_REQUIRED` になる |
-| `attach-image` | 返事に画像を添えるツール `attach_image`。汎用ホストの「画像の成果物」になる。ホストの外（`FRACTION_AGENTS_ARTIFACT_OUTBOX` が無いとき）では出ない |
+| `attach-image` | 返事に画像か PDF を添えるツール `attach_image`。汎用ホストの「画像の成果物」になる。ホストの外（`FRACTION_AGENTS_ARTIFACT_OUTBOX` が無いとき）では出ない |
 | `submit-reply` | 返事を要約・節・出典の形で出すツール `submit_reply`。汎用ホストの「構造のある返事」になる。ホストの外（`FRACTION_AGENTS_REPLY_FILE` が無いとき）では出ない |
 | `web-research` | SearXNG で検索するツール `searxng_search`、読めなかったページを記録する `report_unreadable`、ほかの検索の道具の遮断、タスクごとの読めなかった数のログ（ADR 0013）。agentDir に `web-research.json` があるときだけ働く。詳しくは `agents/web-researcher/README.md` |
 | `calendar` | Google Calendar の予定を調べ、登録し、自分で登録した予定だけを変更・削除する道具（ADR 0014）。招待はしない。agentDir に `calendar.json` があるときだけ働く。詳しくは `agents/calendar-keeper/README.md` |
@@ -610,11 +612,12 @@ image の `/opt/fraction-agents/pi-package` に入り、エージェントは se
 
 | 引数 | 必須 | 意味 |
 |---|---|---|
-| `path` | 必須 | 画像のファイル。相対パスなら作業ディレクトリから辿る |
+| `path` | 必須 | 画像か PDF のファイル。相対パスなら作業ディレクトリから辿る |
 | `description` | 必須 | 何の画像かを 1 行で。artifact の `description` になる |
 | `name` | | 呼び出し元に見せる短いファイル名。省けばファイル自身の名前 |
 
-- ツールは、その場で形式（中身で PNG・JPEG・WebP を判定）、大きさ（10 MiB まで）、枚数（8 枚まで）を確かめ、だめなら理由をモデルに返す。
+- ツールは、その場で形式（中身で PNG・JPEG・WebP・PDF を判定）、大きさ（画像は 10 MiB、PDF は 20 MiB まで）、数（合わせて 8 つまで）を確かめ、だめなら理由をモデルに返す。
+- 名前は画像のままだが、PDF も受ける（ADR 0033）。`--exclude-tools attach_image` で外した係は、PDF も返さない。
 - 呼んだ時点のファイルの中身を写すので、後でファイルを変えても返る画像は変わらない。シンボリックリンクは受け付けない。
 - スクリーンショットは、まずファイルに撮ってから添える。エージェントの AGENTS.md に、いつ添えるかを書いておく。
 

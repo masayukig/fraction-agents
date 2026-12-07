@@ -1,7 +1,7 @@
 # 0012. 画像の成果物は汎用ホストが保存し、URI の artifact で返す
 
 - Date: 2026-09-26
-- Status: Accepted（ADR 0001 の「成果物は URI で渡す」の具体化）
+- Status: Accepted（ADR 0001 の「成果物は URI で渡す」の具体化。「形式は PNG・JPEG・WebP だけ」は ADR 0033 で改め、PDF も返す）
 
 ## Context
 

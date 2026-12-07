@@ -10,6 +10,7 @@ import type { PiApi, ToolContext, ToolDefinition } from "../lib/pi.ts";
 const PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.from("png body")]);
 const JPEG = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.from("jpeg body")]);
 const WEBP = Buffer.concat([Buffer.from("RIFF"), Buffer.from([0x10, 0, 0, 0]), Buffer.from("WEBPVP8 body")]);
+const PDF = Buffer.from("%PDF-1.7\npdf body");
 
 class FakePi implements PiApi {
   readonly tools = new Map<string, ToolDefinition>();
@@ -101,11 +102,26 @@ describe("attach_image extension", () => {
     await assert.rejects(pi.call({ path: "huge.png", description: "Huge" }, cwd), /10 MiB/);
   });
 
+  it("hands a PDF over, up to 20 MiB", async () => {
+    const { cwd, outbox, pi } = setUp();
+    writeFileSync(join(cwd, "result.pdf"), PDF);
+    await pi.call({ path: "result.pdf", description: "The blood test result" }, cwd);
+    assert.deepEqual(handedOver(outbox), [{ name: "result.pdf", description: "The blood test result", bytes: PDF }]);
+    const pdfs = readdirSync(outbox).filter((name) => name.endsWith(".pdf"));
+    assert.equal(pdfs.length, 1, "the handed-over file is named .pdf");
+
+    writeFileSync(join(cwd, "large.pdf"), Buffer.concat([PDF, Buffer.alloc(15 * 1024 * 1024)]));
+    await pi.call({ path: "large.pdf", description: "Over the images' 10 MiB" }, cwd);
+    writeFileSync(join(cwd, "huge.pdf"), Buffer.concat([PDF, Buffer.alloc(20 * 1024 * 1024)]));
+    await assert.rejects(pi.call({ path: "huge.pdf", description: "Huge" }, cwd), /20 MiB/);
+    assert.equal(handedOver(outbox).length, 2);
+  });
+
   it("refuses a ninth image in one task", async () => {
     const { cwd, outbox, pi } = setUp();
     writeFileSync(join(cwd, "shot.png"), PNG);
     for (let i = 0; i < 8; i++) await pi.call({ path: "shot.png", description: `Shot ${i + 1}` }, cwd);
-    await assert.rejects(pi.call({ path: "shot.png", description: "One too many" }, cwd), /8 images/);
+    await assert.rejects(pi.call({ path: "shot.png", description: "One too many" }, cwd), /8 files/);
     assert.equal(handedOver(outbox).length, 8);
   });
 

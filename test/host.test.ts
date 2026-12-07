@@ -800,6 +800,24 @@ describe("image artifacts", () => {
     );
   });
 
+  it("returns a PDF up to 20 MiB and serves it as application/pdf", async () => {
+    const { url } = await start(makeConfig(tempDir()));
+    const task = await send(url, "owner", "images:pdf,largepdf,hugepdf");
+    const files = imageArtifacts(await waitForTask(url, "owner", task.id));
+    assert.deepEqual(
+      files.map((artifact: Json) => [artifact.parts[0].filename, artifact.parts[0].mediaType]),
+      [
+        ["shot-1.pdf", "application/pdf"],
+        ["shot-2.largepdf", "application/pdf"],
+      ],
+    );
+    const response = await download(url, "owner", artifactId(files[0]));
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get("content-type"), "application/pdf");
+    assert.deepEqual(Buffer.from(await response.arrayBuffer()), IMAGES.pdf!());
+    assert.equal((await download(url, "claude", artifactId(files[0]))).status, 404, "only to the caller that sent the task");
+  });
+
   it("returns at most 8 images from one task", async () => {
     const { url } = await start(makeConfig(tempDir()));
     const task = await send(url, "owner", `images:${Array(10).fill("png").join(",")}`);

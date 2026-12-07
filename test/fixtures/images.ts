@@ -6,4 +6,9 @@ export const IMAGES: Record<string, () => Buffer> = {
   /** One byte over 10 MiB. */
   big: () => Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(10 * 1024 * 1024 - 7)]),
   text: () => Buffer.from("just some text, not a picture"),
+  pdf: () => Buffer.from("%PDF-1.7\npdf body"),
+  /** A PDF over the images' 10 MiB and within its own 20 MiB. */
+  largepdf: () => Buffer.concat([Buffer.from("%PDF-1.7\n"), Buffer.alloc(15 * 1024 * 1024)]),
+  /** One byte over 20 MiB. */
+  hugepdf: () => Buffer.concat([Buffer.from("%PDF-1.7\n"), Buffer.alloc(20 * 1024 * 1024 - 8)]),
 };

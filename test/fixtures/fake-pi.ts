@@ -112,7 +112,8 @@ function prompt(raw: string): void {
     return;
   }
   // "images:<kind>,<kind>" hands images to the host the way the attach_image tool does, then replies (or fails
-  // with "images-then-fail:"). Kinds: png, jpeg, webp, big (over 10 MiB), text (not an image).
+  // with "images-then-fail:"). Kinds: png, jpeg, webp, big (over 10 MiB), text (not an image), pdf, largepdf (over
+  // 10 MiB), hugepdf (over 20 MiB).
   const images = /^images(-then-fail)?:(.*)$/.exec(message);
   if (images) {
     const outbox = process.env.FRACTION_AGENTS_ARTIFACT_OUTBOX;
